@@ -164,7 +164,6 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        LaunchedEffect(intro) { if (intro) { delay(1000); intro = false } }
         LaunchedEffect(feedback) { if (feedback == true) { delay(650); advance() } }
         BackHandler(screen != "home") {
             when {
@@ -243,21 +242,7 @@ class MainActivity : ComponentActivity() {
                             val mascot = remember { bitmap("magpie/body.png") }
                             val wing = remember { bitmap("magpie/wing.png") }
                             val pouch = remember { bitmap("magpie/pouch.png") }
-                            val arrival = remember { Animatable(0f) }
-                            LaunchedEffect(Unit) { arrival.animateTo(1f, tween(900)) }
-                            Box(Modifier.fillMaxWidth().weight(1f).graphicsLayer {
-                                translationY = (1f - arrival.value) * -size.height / 2
-                                rotationZ = (1f - arrival.value) * -18
-                                alpha = arrival.value
-                            }, contentAlignment = Alignment.Center) {
-                                Image(mascot, null, Modifier.size(172.dp))
-                                Image(wing, null, Modifier.size(172.dp).graphicsLayer {
-                                    rotationZ = kotlin.math.sin(arrival.value * 25) * 9
-                                })
-                                Image(pouch, null, Modifier.size(172.dp).graphicsLayer {
-                                    rotationZ = (1f - arrival.value) * 12
-                                })
-                            }
+                            MagpieIntro(mascot, wing, pouch, Modifier.fillMaxWidth().weight(1f)) { intro = false }
                         } else {
                             var drag by remember(cardId) { mutableFloatStateOf(0f) }
                             Box(Modifier.fillMaxWidth().weight(1f).padding(bottom = 16.dp)) {
