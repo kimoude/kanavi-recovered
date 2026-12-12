@@ -2,7 +2,6 @@ package app.kanavi.recovered
 
 import android.content.Intent
 import android.graphics.BitmapFactory
-import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
 
@@ -63,7 +62,7 @@ private fun Celebration() {
 
 class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("learning", MODE_PRIVATE) }
-    private var player: MediaPlayer? = null
+    private val pronunciation by lazy { AssetPronunciation(assets) }
     private val uiStrings by lazy {
         JSONObject(resources.openRawResource(R.raw.ui_strings).bufferedReader().use { it.readText() })
     }
@@ -90,17 +89,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        player?.release()
-        player = null
-    }
-
-    private fun play(path: String) {
-        player?.release()
-        player = MediaPlayer().apply {
-            assets.openFd(PACK + path).use { setDataSource(it.fileDescriptor, it.startOffset, it.length) }
-            setOnPreparedListener { it.start() }
-            prepareAsync()
-        }
+        pronunciation.stop()
     }
 
     @Composable
@@ -357,7 +346,7 @@ class MainActivity : ComponentActivity() {
                                 Text(localCard.getString("meaning"))
                                 Text(localCard.getString("context"))
                                 if (sound) voices[cardId]?.let { voice ->
-                                    TextButton({ play(voice.getString("path")) }) { Text(label("v4_sign_audio")) }
+                                    TextButton({ pronunciation.play(PACK + voice.getString("path")) }) { Text(label("v4_sign_audio")) }
                                 }
                                 TextButton({
                                     runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(card.getString("imageSearchUrl")))) }
