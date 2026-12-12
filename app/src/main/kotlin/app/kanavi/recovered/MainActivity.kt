@@ -111,6 +111,8 @@ class MainActivity : ComponentActivity() {
         var reset by remember { mutableStateOf(false) }
         var zoom by remember { mutableStateOf(false) }
         var intro by remember { mutableStateOf(false) }
+        var tutorial by remember { mutableStateOf(false) }
+        var canUndo by remember { mutableStateOf(false) }
         var answer by remember { mutableStateOf("") }
         var feedback by remember { mutableStateOf<Boolean?>(null) }
         var complete by remember(day) { mutableIntStateOf(prefs.getInt("count-$day", 0)) }
@@ -136,7 +138,9 @@ class MainActivity : ComponentActivity() {
             val order = saved ?: newRound(source, prefs.getString("last-$day", null)?.split(",")).cards
             prefs.edit().putString(key, order.joinToString(",")).putString("last-$day", order.joinToString(",")).apply()
             round = Round(order, complete % 10)
-            intro = complete % 10 == 0
+            canUndo = false
+            tutorial = !prefs.getBoolean("tutorial-$day-${level.name}", false)
+            intro = !tutorial && complete % 10 == 0
             screen = "learn"
         }
 
@@ -146,11 +150,22 @@ class MainActivity : ComponentActivity() {
             complete++
             prefs.edit().putInt("count-$day", complete).apply()
             round = round?.advance()
+            canUndo = complete % 10 != 0
             if (complete % 10 == 0) screen = "result"
         }
 
+        fun undo() {
+            val current = round ?: return
+            if (!canUndo || intro || tutorial || feedback != null || current.position == 0) return
+            canUndo = false
+            answer = ""
+            complete--
+            round = current.copy(position = current.position - 1)
+            prefs.edit().putInt("count-$day", complete).apply()
+        }
+
         fun grade(correct: Boolean) {
-            if (!intro && feedback == null && card != null) feedback = correct
+            if (!intro && !tutorial && feedback == null && card != null) feedback = correct
         }
 
         LaunchedEffect(intro) { if (intro) { delay(1000); intro = false } }
@@ -206,9 +221,19 @@ class MainActivity : ComponentActivity() {
                             TextButton({ if (feedback == null) { screen = "home"; intro = false; answer = "" } }) { Text(label("v4_home")) }
                             Column {
                                 Text("${label("v4_day_number", day)} · ${label("v4_" + level.name.lowercase(java.util.Locale.ROOT))}")
-                                Text(label("v5_question_number", complete % 10 + 1, 10))
+                                val photoLabel = when (lang) {
+                                    "ja" -> "写真"
+                                    "zh-Hans", "zh-Hant" -> "照片"
+                                    "vi" -> "Ảnh"
+                                    else -> "Photo"
+                                }
+                                Text("$photoLabel ${complete % 10 + 1}/10")
                             }
                         }
+                        OutlinedButton(::undo, enabled = canUndo && feedback == null && !intro && !tutorial) {
+                            Text(label("v4_undo"))
+                        }
+                        if (!canUndo) Text(label("v4_undo_no_previous"), style = MaterialTheme.typography.bodySmall)
                         val photo = remember(cardId) { bitmap(PACK + card.getString("photo")) }
                         if (intro) {
                             val mascot = remember { bitmap("magpie/body.png") }
@@ -260,7 +285,7 @@ class MainActivity : ComponentActivity() {
                             FilledTonalButton({ zoom = true }, Modifier.align(Alignment.TopEnd).padding(12.dp)) { Text(label("v4_zoom")) }
                             }
                             if (feedback == true) { Celebration(); Text(label("v4_known_praise")) }
-                            if (feedback == null) when (level) {
+                            if (feedback == null && !tutorial) when (level) {
                                 Level.Easy -> {
                                     Text(label("v5_know_question"), Modifier.align(Alignment.CenterHorizontally))
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -372,11 +397,24 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        if (tutorial && screen == "learn") {
+            AlertDialog(
+                onDismissRequest = { tutorial = false; screen = "home" },
+                title = { Text(label("v4_tutorial")) },
+                text = { Text(label("v5_" + level.name.lowercase(java.util.Locale.ROOT) + "_tutorial")) },
+                confirmButton = { TextButton({
+                    prefs.edit().putBoolean("tutorial-$day-${level.name}", true).apply()
+                    tutorial = false
+                    intro = complete % 10 == 0
+                }) { Text(label("v4_got_it")) } },
+                dismissButton = { TextButton({ tutorial = false; screen = "home" }) { Text(label("v4_close")) } }
+            )
+        }
         if (reset) AlertDialog({ reset = false }, title = { Text(label("v5_reset_day", day)) },
             text = { Text(label("v5_reset_body", day)) },
             confirmButton = { TextButton({
                 val edit = prefs.edit().remove("count-$day")
-                Level.entries.forEach { edit.remove("order-$day-${it.name}") }
+                Level.entries.forEach { edit.remove("order-$day-${it.name}").remove("tutorial-$day-${it.name}") }
                 edit.apply()
                 complete = 0
                 round = null
