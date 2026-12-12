@@ -23,6 +23,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
@@ -110,6 +112,8 @@ class MainActivity : ComponentActivity() {
         var screen by remember { mutableStateOf("home") }
         var reset by remember { mutableStateOf(false) }
         var zoom by remember { mutableStateOf(false) }
+        val keyboard = LocalSoftwareKeyboardController.current
+        val focus = LocalFocusManager.current
         var intro by remember { mutableStateOf(false) }
         var tutorial by remember { mutableStateOf(false) }
         var canUndo by remember { mutableStateOf(false) }
@@ -130,14 +134,16 @@ class MainActivity : ComponentActivity() {
         val localCard = cardId?.let(localCards::getJSONObject)
 
         fun enter() {
-            val key = "order-$day-${label("v4_" + level.name.lowercase(java.util.Locale.ROOT))}"
+            val key = "order-$day-${level.name}"
             val source = days[day - 1].getJSONArray("cardIds").strings()
-            val saved = prefs.getString(key, null)?.split(",")?.takeIf {
+            val legacyKey = "order-$day-${label("v4_" + level.name.lowercase(java.util.Locale.ROOT))}"
+            val saved = (prefs.getString(key, null) ?: prefs.getString(legacyKey, null))?.split(",")?.takeIf {
                 it.size == source.size && it.toSet() == source.toSet()
             }
             val order = saved ?: newRound(source, prefs.getString("last-$day", null)?.split(",")).cards
             prefs.edit().putString(key, order.joinToString(",")).putString("last-$day", order.joinToString(",")).apply()
             round = Round(order, complete % 10)
+            answer = prefs.getString("draft-$day-$complete-$lang", "").orEmpty()
             canUndo = false
             tutorial = !prefs.getBoolean("tutorial-$day-${level.name}", false)
             intro = !tutorial && complete % 10 == 0
@@ -145,10 +151,15 @@ class MainActivity : ComponentActivity() {
         }
 
         fun advance() {
+            val correct = feedback ?: return
             feedback = null
             answer = ""
+            val edit = prefs.edit().putBoolean("outcome-$day-$complete", correct)
+            for (locale in listOf("en", "ja", "vi", "zh-Hans", "zh-Hant")) {
+                edit.remove("draft-$day-$complete-$locale")
+            }
             complete++
-            prefs.edit().putInt("count-$day", complete).apply()
+            edit.putInt("count-$day", complete).apply()
             round = round?.advance()
             canUndo = complete % 10 != 0
             if (complete % 10 == 0) screen = "result"
@@ -161,11 +172,17 @@ class MainActivity : ComponentActivity() {
             answer = ""
             complete--
             round = current.copy(position = current.position - 1)
-            prefs.edit().putInt("count-$day", complete).apply()
+            prefs.edit().putInt("count-$day", complete).remove("outcome-$day-$complete").apply()
         }
 
         fun grade(correct: Boolean) {
-            if (!intro && !tutorial && feedback == null && card != null) feedback = correct
+            if (!intro && !tutorial && feedback == null && card != null) {
+                if (level == Level.Hard) {
+                    keyboard?.hide()
+                    focus.clearFocus()
+                }
+                feedback = correct
+            }
         }
 
         LaunchedEffect(intro) { if (intro) { delay(1000); intro = false } }
@@ -212,6 +229,14 @@ class MainActivity : ComponentActivity() {
                     }
                     "result" -> {
                         Text("${label("v4_day_number", day)} · $complete / 30")
+                        val recognition = (0 until minOf(complete, 10)).mapNotNull {
+                            prefs.all["outcome-$day-$it"] as? Boolean
+                        }
+                        val quizzes = (10 until complete).mapNotNull {
+                            prefs.all["outcome-$day-$it"] as? Boolean
+                        }
+                        if (recognition.isNotEmpty()) Text(label("v4_recognition_score", recognition.count { it }, recognition.size))
+                        if (quizzes.isNotEmpty()) Text(label("v4_quiz_score", quizzes.count { it }, quizzes.size))
                         Button({ if (complete < 30) enter() else screen = "home" }) {
                             Text(if (complete < 30) label("v4_next_level") else label("v4_home"))
                         }
@@ -310,7 +335,10 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 Level.Hard -> {
-                                    OutlinedTextField(answer, { answer = it }, label = { Text(label("v5_type_question")) })
+                                    OutlinedTextField(answer, {
+                                        answer = it
+                                        prefs.edit().putString("draft-$day-$complete-$lang", it).apply()
+                                    }, label = { Text(label("v5_type_question")) })
                                     Button({
                                         val aliases = localCard.getJSONObject("aliasesByMeaning")
                                         grade(accepts(answer, card.getJSONArray("acceptedMeaningIds").strings().flatMap {
@@ -415,6 +443,9 @@ class MainActivity : ComponentActivity() {
             confirmButton = { TextButton({
                 val edit = prefs.edit().remove("count-$day")
                 Level.entries.forEach { edit.remove("order-$day-${it.name}").remove("tutorial-$day-${it.name}") }
+                prefs.all.keys.filter {
+                    it.startsWith("draft-$day-") || it.startsWith("outcome-$day-") || it.startsWith("order-$day-")
+                }.forEach { edit.remove(it) }
                 edit.apply()
                 complete = 0
                 round = null
