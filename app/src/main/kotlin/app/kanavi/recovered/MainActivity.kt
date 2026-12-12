@@ -11,6 +11,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -20,6 +22,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Offset
@@ -56,6 +60,9 @@ private fun Celebration() {
 class MainActivity : ComponentActivity() {
     private val prefs by lazy { getSharedPreferences("learning", MODE_PRIVATE) }
     private var player: MediaPlayer? = null
+    private val uiStrings by lazy {
+        JSONObject(resources.openRawResource(R.raw.ui_strings).bufferedReader().use { it.readText() })
+    }
 
     private fun json(name: String) = JSONObject(assets.open(PACK + name + ".json").bufferedReader().use { it.readText() })
     private fun bitmap(path: String) = assets.open(path).use { BitmapFactory.decodeStream(it).asImageBitmap() }
@@ -103,13 +110,18 @@ class MainActivity : ComponentActivity() {
         var round by remember(day) { mutableStateOf<Round?>(null) }
         val locale = remember(lang) { json("locales/$lang") }
         val localCards = locale.getJSONObject("cards")
+        fun label(key: String, vararg arguments: Any): String {
+            val fallback = uiStrings.getJSONObject("en").getString(key)
+            val pattern = uiStrings.getJSONObject(lang).optString(key, fallback)
+            return if (arguments.isEmpty()) pattern else String.format(java.util.Locale.forLanguageTag(lang), pattern, *arguments)
+        }
         val level = Level.entries[(complete / 10).coerceAtMost(2)]
         val cardId = round?.current
         val card = cards[cardId]
         val localCard = cardId?.let(localCards::getJSONObject)
 
         fun enter() {
-            val key = "order-$day-${level.name}"
+            val key = "order-$day-${label("v4_" + level.name.lowercase(java.util.Locale.ROOT))}"
             val source = days[day - 1].getJSONArray("cardIds").strings()
             val saved = prefs.getString(key, null)?.split(",")?.takeIf {
                 it.size == source.size && it.toSet() == source.toSet()
@@ -149,37 +161,57 @@ class MainActivity : ComponentActivity() {
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (screen) {
                     "settings" -> {
-                        Text("Settings", style = MaterialTheme.typography.headlineMedium)
+                        Text(label("v4_settings"), style = MaterialTheme.typography.headlineMedium)
                         for ((id, label) in listOf("en" to "English", "ja" to "日本語", "zh-Hans" to "简体中文",
                             "zh-Hant" to "繁體中文", "vi" to "Tiếng Việt")) {
                             FilterChip(lang == id, { lang = id; prefs.edit().putString("language", id).apply() }, { Text(label) })
                         }
-                        Row { Text("Korean pronunciation"); Switch(sound, { sound = it; prefs.edit().putBoolean("sound", it).apply() }) }
-                        OutlinedButton({ reset = true }) { Text("Restart Day $day") }
-                        TextButton({ screen = "home" }) { Text("Learn") }
+                        Row { Text(label("v4_sign_voice_label")); Switch(sound, { sound = it; prefs.edit().putBoolean("sound", it).apply() }) }
+                        OutlinedButton({ reset = true }) { Text(label("v5_reset_day", day)) }
+                        TextButton({ screen = "home" }) { Text(label("v4_home")) }
                     }
                     "result" -> {
-                        Text("Day $day · $complete / 30")
+                        Text("${label("v4_day_number", day)} · $complete / 30")
                         Button({ if (complete < 30) enter() else screen = "home" }) {
-                            Text(if (complete < 30) "Next difficulty" else "Learn")
+                            Text(if (complete < 30) label("v4_next_level") else label("v4_home"))
                         }
                     }
-                    "learn" -> if (card != null && localCard != null && cardId != null) {
-                        TextButton({ if (feedback == null) { screen = "home"; intro = false; answer = "" } }) { Text("‹ Learn") }
-                        Text("Day $day · ${level.name} · ${complete % 10 + 1}/10")
+                    "learn" -> if (card != null && localCard != null) {
+                        TextButton({ if (feedback == null) { screen = "home"; intro = false; answer = "" } }) { Text(label("v4_back")) }
+                        Text("${label("v4_day_number", day)} · ${label("v4_" + level.name.lowercase(java.util.Locale.ROOT))} · ${complete % 10 + 1}/10")
                         val photo = remember(cardId) { bitmap(PACK + card.getString("photo")) }
                         if (intro) {
                             val mascot = remember { bitmap("magpie/body.png") }
+                            val wing = remember { bitmap("magpie/wing.png") }
+                            val pouch = remember { bitmap("magpie/pouch.png") }
                             val arrival = remember { Animatable(0f) }
                             LaunchedEffect(Unit) { arrival.animateTo(1f, tween(900)) }
-                            Image(mascot, null, Modifier.fillMaxWidth().height(360.dp).graphicsLayer {
+                            Box(Modifier.fillMaxWidth().height(360.dp).graphicsLayer {
                                 translationY = (1f - arrival.value) * -size.height / 2
                                 rotationZ = (1f - arrival.value) * -18
                                 alpha = arrival.value
-                            })
+                            }, contentAlignment = Alignment.Center) {
+                                Image(mascot, null, Modifier.size(172.dp))
+                                Image(wing, null, Modifier.size(172.dp).graphicsLayer {
+                                    rotationZ = kotlin.math.sin(arrival.value * 25) * 9
+                                })
+                                Image(pouch, null, Modifier.size(172.dp).graphicsLayer {
+                                    rotationZ = (1f - arrival.value) * 12
+                                })
+                            }
                         } else {
                             var drag by remember(cardId) { mutableFloatStateOf(0f) }
-                            Image(photo, "Korean street sign", Modifier.fillMaxWidth().height(360.dp)
+                            Box(Modifier.fillMaxWidth().height(376.dp)) {
+                            val behind = round?.cards?.drop(complete % 10 + 1)?.take(2).orEmpty()
+                            behind.asReversed().forEachIndexed { index, id ->
+                                val next = remember(id) { bitmap(PACK + cards.getValue(id).getString("photo")) }
+                                Image(next, null, Modifier.fillMaxWidth().height(360.dp)
+                                    .offset(y = (behind.size - index).dp * 8)
+                                    .padding(horizontal = (behind.size - index).dp * 8)
+                                    .clip(RoundedCornerShape(18.dp)),
+                                    contentScale = ContentScale.Crop, alpha = .65f)
+                            }
+                            Image(photo, label("v4_photo_label"), Modifier.fillMaxWidth().height(360.dp)
                                 .graphicsLayer { translationX = drag; rotationZ = (drag / 32).coerceIn(-12f, 12f) }
                                 .pointerInput(cardId, level, feedback) {
                                     if (level == Level.Easy) {
@@ -193,13 +225,15 @@ class MainActivity : ComponentActivity() {
                                             }
                                         ) { change, delta -> change.consume(); drag += delta }
                                     }
-                                }, contentScale = ContentScale.Fit)
-                            TextButton({ zoom = true }) { Text("Full photo") }
-                            if (feedback == true) { Celebration(); Text("✦ Well done!") }
+                                }.clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+                                contentScale = ContentScale.Fit)
+                            }
+                            TextButton({ zoom = true }) { Text(label("v4_zoom")) }
+                            if (feedback == true) { Celebration(); Text(label("v4_known_praise")) }
                             if (feedback == null) when (level) {
                                 Level.Easy -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton({ grade(false) }) { Text("Teach me") }
-                                    Button({ grade(true) }) { Text("I know it") }
+                                    OutlinedButton({ grade(false) }) { Text(label("v4_unknown")) }
+                                    Button({ grade(true) }) { Text(label("v4_known")) }
                                 }
                                 Level.Medium -> {
                                     val labels = remember(lang) {
@@ -218,14 +252,14 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 Level.Hard -> {
-                                    OutlinedTextField(answer, { answer = it }, label = { Text("What kind of place is this?") })
+                                    OutlinedTextField(answer, { answer = it }, label = { Text(label("v5_type_question")) })
                                     Button({
                                         val aliases = localCard.getJSONObject("aliasesByMeaning")
                                         grade(accepts(answer, card.getJSONArray("acceptedMeaningIds").strings().flatMap {
                                             aliases.optJSONArray(it)?.strings().orEmpty()
                                         }))
-                                    }, enabled = answer.isNotBlank()) { Text("Check") }
-                                    TextButton({ grade(false) }) { Text("Teach me") }
+                                    }, enabled = answer.isNotBlank()) { Text(label("v4_submit")) }
+                                    TextButton({ grade(false) }) { Text(label("v4_unknown")) }
                                 }
                             }
                         }
@@ -237,20 +271,20 @@ class MainActivity : ComponentActivity() {
                                 Text(localCard.getString("meaning"))
                                 Text(localCard.getString("context"))
                                 if (sound) voices[cardId]?.let { voice ->
-                                    TextButton({ play(voice.getString("path")) }) { Text("Listen") }
+                                    TextButton({ play(voice.getString("path")) }) { Text(label("v4_sign_audio")) }
                                 }
                                 TextButton({
                                     runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(card.getString("imageSearchUrl")))) }
-                                }) { Text("See real signs") }
+                                }) { Text(label("v5_search_label")) }
                             } },
-                            confirmButton = { TextButton({ advance() }) { Text("Next") } }
+                            confirmButton = { TextButton({ advance() }) { Text(label("v4_next")) } }
                         )
                     }
                     else -> {
                         Text("kanavi ✦", style = MaterialTheme.typography.headlineLarge)
-                        Text("Read the clues. Find the place.")
+                        Text(label("v4_greeting"))
                         val total = (1..11).sumOf { if (it == day) complete else prefs.getInt("count-$it", 0) }
-                        Text("Course progress · $total / 330")
+                        Text(label("v4_course_progress") + " · $total / 330")
                         LinearProgressIndicator(progress = { total / 330f }, modifier = Modifier.fillMaxWidth())
                         (1..11).chunked(4).forEach { row ->
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -260,17 +294,17 @@ class MainActivity : ComponentActivity() {
                                 }, { Text(number.toString()) }) }
                             }
                         }
-                        Text("Day $day · $complete / 30")
+                        Text("${label("v4_day_number", day)} · $complete / 30")
                         Button({ if (complete < 30) enter() else screen = "result" }) {
-                            Text(if (complete == 0) "Start Day $day" else if (complete < 30) "Continue Day $day" else "Review results")
+                            Text(if (complete == 0) label("v4_start_day", day) else if (complete < 30) label("v4_resume_day", day) else label("v4_results"))
                         }
-                        TextButton({ screen = "settings" }) { Text("Settings") }
+                        TextButton({ screen = "settings" }) { Text(label("v4_settings")) }
                     }
                 }
             }
         }
-        if (reset) AlertDialog({ reset = false }, title = { Text("Restart Day $day?") },
-            text = { Text("Clear this day's learning progress and begin again at Easy.") },
+        if (reset) AlertDialog({ reset = false }, title = { Text(label("v5_reset_day", day)) },
+            text = { Text(label("v5_reset_body", day)) },
             confirmButton = { TextButton({
                 val edit = prefs.edit().remove("count-$day")
                 Level.entries.forEach { edit.remove("order-$day-${it.name}") }
@@ -279,7 +313,7 @@ class MainActivity : ComponentActivity() {
                 round = null
                 reset = false
                 screen = "home"
-            }) { Text("Restart") } },
-            dismissButton = { TextButton({ reset = false }) { Text("Cancel") } })
+            }) { Text(label("v4_confirm")) } },
+            dismissButton = { TextButton({ reset = false }) { Text(label("v4_cancel")) } })
     }
 }
