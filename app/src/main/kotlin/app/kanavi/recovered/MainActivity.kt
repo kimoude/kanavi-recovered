@@ -26,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -76,7 +78,12 @@ class MainActivity : ComponentActivity() {
             it.getString("provider") == "typecast" && it.getString("locale") == "ko" &&
                 it.getString("track") == "sign" && it.getString("status") == "READY"
         }.associateBy { it.getString("cardId") }
-        setContent { MaterialTheme { Course(cards, days, choices, voices) } }
+        setContent {
+            MaterialTheme(colorScheme = lightColorScheme(
+                primary = Color(0xFFEF4C87), surface = Color(0xFFFFFAFD),
+                background = Color(0xFFFFFAFD), secondaryContainer = Color(0xFFF0E1FA)
+            )) { Course(cards, days, choices, voices) }
+        }
     }
 
     override fun onStop() {
@@ -156,8 +163,26 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.safeDrawingPadding().padding(16.dp).verticalScroll(rememberScrollState()),
+        Scaffold(
+            bottomBar = {
+                if (screen == "home" || screen == "settings") {
+                    Column {
+                        if (screen == "home") Button(
+                            { if (complete < 30) enter() else screen = "result" },
+                            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)
+                        ) {
+                            Text(if (complete == 0) label("v4_start_day", day) else if (complete < 30) label("v4_resume_day", day) else label("v4_results"))
+                        }
+                        NavigationBar(containerColor = Color.White) {
+                            NavigationBarItem(screen == "home", { screen = "home" }, { Text("⌂") }, label = { Text(label("v4_home")) })
+                            NavigationBarItem(screen == "settings", { screen = "settings" }, { Text("⚙") }, label = { Text(label("v4_settings")) })
+                        }
+                    }
+                }
+            }
+        ) { insets ->
+            val body = Modifier.fillMaxSize().padding(insets).padding(horizontal = if (screen == "learn") 12.dp else 22.dp)
+            Column(if (screen == "learn") body else body.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when (screen) {
                     "settings" -> {
@@ -177,8 +202,13 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     "learn" -> if (card != null && localCard != null) {
-                        TextButton({ if (feedback == null) { screen = "home"; intro = false; answer = "" } }) { Text(label("v4_back")) }
-                        Text("${label("v4_day_number", day)} · ${label("v4_" + level.name.lowercase(java.util.Locale.ROOT))} · ${complete % 10 + 1}/10")
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            TextButton({ if (feedback == null) { screen = "home"; intro = false; answer = "" } }) { Text(label("v4_home")) }
+                            Column {
+                                Text("${label("v4_day_number", day)} · ${label("v4_" + level.name.lowercase(java.util.Locale.ROOT))}")
+                                Text(label("v5_question_number", complete % 10 + 1, 10))
+                            }
+                        }
                         val photo = remember(cardId) { bitmap(PACK + card.getString("photo")) }
                         if (intro) {
                             val mascot = remember { bitmap("magpie/body.png") }
@@ -186,7 +216,7 @@ class MainActivity : ComponentActivity() {
                             val pouch = remember { bitmap("magpie/pouch.png") }
                             val arrival = remember { Animatable(0f) }
                             LaunchedEffect(Unit) { arrival.animateTo(1f, tween(900)) }
-                            Box(Modifier.fillMaxWidth().height(360.dp).graphicsLayer {
+                            Box(Modifier.fillMaxWidth().weight(1f).graphicsLayer {
                                 translationY = (1f - arrival.value) * -size.height / 2
                                 rotationZ = (1f - arrival.value) * -18
                                 alpha = arrival.value
@@ -201,17 +231,17 @@ class MainActivity : ComponentActivity() {
                             }
                         } else {
                             var drag by remember(cardId) { mutableFloatStateOf(0f) }
-                            Box(Modifier.fillMaxWidth().height(376.dp)) {
+                            Box(Modifier.fillMaxWidth().weight(1f).padding(bottom = 16.dp)) {
                             val behind = round?.cards?.drop(complete % 10 + 1)?.take(2).orEmpty()
                             behind.asReversed().forEachIndexed { index, id ->
                                 val next = remember(id) { bitmap(PACK + cards.getValue(id).getString("photo")) }
-                                Image(next, null, Modifier.fillMaxWidth().height(360.dp)
+                                Image(next, null, Modifier.fillMaxSize()
                                     .offset(y = (behind.size - index).dp * 8)
                                     .padding(horizontal = (behind.size - index).dp * 8)
                                     .clip(RoundedCornerShape(18.dp)),
                                     contentScale = ContentScale.Crop, alpha = .65f)
                             }
-                            Image(photo, label("v4_photo_label"), Modifier.fillMaxWidth().height(360.dp)
+                            Image(photo, label("v4_photo_label"), Modifier.fillMaxSize()
                                 .graphicsLayer { translationX = drag; rotationZ = (drag / 32).coerceIn(-12f, 12f) }
                                 .pointerInput(cardId, level, feedback) {
                                     if (level == Level.Easy) {
@@ -227,13 +257,16 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }.clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
                                 contentScale = ContentScale.Fit)
+                            FilledTonalButton({ zoom = true }, Modifier.align(Alignment.TopEnd).padding(12.dp)) { Text(label("v4_zoom")) }
                             }
-                            TextButton({ zoom = true }) { Text(label("v4_zoom")) }
                             if (feedback == true) { Celebration(); Text(label("v4_known_praise")) }
                             if (feedback == null) when (level) {
-                                Level.Easy -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton({ grade(false) }) { Text(label("v4_unknown")) }
-                                    Button({ grade(true) }) { Text(label("v4_known")) }
+                                Level.Easy -> {
+                                    Text(label("v5_know_question"), Modifier.align(Alignment.CenterHorizontally))
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        OutlinedButton({ grade(false) }, Modifier.weight(1f)) { Text(label("v4_unknown")) }
+                                        Button({ grade(true) }, Modifier.weight(1f)) { Text(label("v4_known")) }
+                                    }
                                 }
                                 Level.Medium -> {
                                     val labels = remember(lang) {
@@ -282,23 +315,59 @@ class MainActivity : ComponentActivity() {
                     }
                     else -> {
                         Text("kanavi ✦", style = MaterialTheme.typography.headlineLarge)
-                        Text(label("v4_greeting"))
+                        Text(label("v4_greeting"), color = Color(0xFF975574))
+                        Text(label("v4_day_title"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
+                                .background(Brush.horizontalGradient(listOf(Color(0xFFFFDFEA), Color(0xFFEFE1FB))))
+                                .padding(18.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(label("v4_day_number", day), fontWeight = FontWeight.Bold)
+                                Text(label("v4_lesson_ready"), style = MaterialTheme.typography.titleLarge)
+                            }
+                            val mascot = remember { bitmap("magpie/body.png") }
+                            Image(mascot, null, Modifier.size(72.dp))
+                        }
                         val total = (1..11).sumOf { if (it == day) complete else prefs.getInt("count-$it", 0) }
-                        Text(label("v4_course_progress") + " · $total / 330")
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(label("v4_course_progress"))
+                            Text("$total / 330")
+                        }
                         LinearProgressIndicator(progress = { total / 330f }, modifier = Modifier.fillMaxWidth())
                         (1..11).chunked(4).forEach { row ->
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 row.forEach { number -> FilterChip(day == number, {
                                     day = number
                                     prefs.edit().putInt("day", day).apply()
-                                }, { Text(number.toString()) }) }
+                                }, {
+                                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                        Text(if (prefs.getInt("count-$number", 0) == 30) "$number ✓" else number.toString())
+                                    }
+                                }, modifier = Modifier.weight(1f)) }
+                                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
                             }
                         }
-                        Text("${label("v4_day_number", day)} · $complete / 30")
-                        Button({ if (complete < 30) enter() else screen = "result" }) {
-                            Text(if (complete == 0) label("v4_start_day", day) else if (complete < 30) label("v4_resume_day", day) else label("v4_results"))
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(label("v4_day_number", day))
+                            Text("$complete / 30")
                         }
-                        TextButton({ screen = "settings" }) { Text(label("v4_settings")) }
+                        Text(label("v4_order_note"), fontWeight = FontWeight.Bold)
+                        Level.entries.forEachIndexed { index, difficulty ->
+                            val key = "v4_" + difficulty.name.lowercase(java.util.Locale.ROOT)
+                            OutlinedCard(Modifier.fillMaxWidth()) {
+                                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    Text((index + 1).toString(), color = MaterialTheme.colorScheme.primary)
+                                    Column(Modifier.weight(1f)) {
+                                        Text(label(key), fontWeight = FontWeight.Bold)
+                                        Text(label(key + "_desc"), style = MaterialTheme.typography.bodySmall)
+                                    }
+                                    Text("${(complete - index * 10).coerceIn(0, 10)}/10")
+                                }
+                            }
+                        }
                     }
                 }
             }
