@@ -24,11 +24,17 @@ def recover(db, curriculum):
     for day, day_id in db.execute(
         "SELECT day, dayRunId FROM day_runs_v5 WHERE runId=? AND lifecycleState='ACTIVE'", (run,)
     ):
-        completed = db.execute("SELECT difficulty, ordinal FROM slot_progress_v5 WHERE dayRunId=?", (day_id,)).fetchall()
+        completed = db.execute(
+            "SELECT difficulty, ordinal, outcome FROM slot_progress_v5 WHERE dayRunId=?", (day_id,)
+        ).fetchall()
         expected = [(level, n) for level in LEVELS for n in range(1, 11)][:len(completed)]
-        if set(completed) != set(expected):
+        if {(level, ordinal) for level, ordinal, _ in completed} != set(expected):
             raise ValueError(f"Day {day} has nonconsecutive progress")
         state[f"count-{day}"] = len(completed)
+        for level, ordinal, outcome in completed:
+            if outcome not in (0, 1):
+                raise ValueError(f"Invalid outcome for day {day}")
+            state[f"outcome-{day}-{LEVELS.index(level) * 10 + ordinal - 1}"] = bool(outcome)
         for level, session in db.execute(
             "SELECT difficulty, sessionId FROM round_sessions_v5 WHERE dayRunId=?", (day_id,)
         ):
@@ -38,6 +44,15 @@ def recover(db, curriculum):
             if level not in LEVELS or sorted(cards) != sorted(curriculum[day]):
                 raise ValueError(f"Unexpected queue for day {day}, {level}")
             state[f"order-{day}-{level.title()}"] = ",".join(cards)
+            position = len(completed) - LEVELS.index(level) * 10
+            if 0 <= position < 10:
+                row = db.execute(
+                    "SELECT draftsJson FROM queue_items_v5 WHERE sessionId=? AND ordinal=?",
+                    (session, position + 1)
+                ).fetchone()
+                for locale, draft in json.loads(row[0]).items():
+                    if locale in ("en", "ja", "vi", "zh-Hans", "zh-Hant") and isinstance(draft, str):
+                        state[f"draft-{day}-{len(completed)}-{locale}"] = draft
     for day in curriculum:
         for level in reversed(LEVELS):
             order = state.get(f"order-{day}-{level.title()}")
@@ -96,7 +111,9 @@ def main():
     # The app is stopped, and the final rename happens only after the full XML is written.
     prefs = ET.Element("map")
     for key, value in state.items():
-        if isinstance(value, int):
+        if isinstance(value, bool):
+            ET.SubElement(prefs, "boolean", name=key, value=str(value).lower())
+        elif isinstance(value, int):
             ET.SubElement(prefs, "int", name=key, value=str(value))
         else:
             ET.SubElement(prefs, "string", name=key).text = value
@@ -115,7 +132,14 @@ def main():
     except subprocess.CalledProcessError as error:
         raise SystemExit(error.stderr.decode(errors="replace").strip() or
                          "Import requires the recovered app with no existing learning preferences.") from None
-    imported = {node.attrib["name"]: int(node.attrib["value"]) if node.tag == "int" else node.text for node in stored}
+    imported = {}
+    for node in stored:
+        value = node.text or ""
+        if node.tag == "int":
+            value = int(node.attrib["value"])
+        elif node.tag == "boolean":
+            value = node.attrib["value"] == "true"
+        imported[node.attrib["name"]] = value
     if imported != state:
         raise ValueError("Imported progress failed read-back verification")
     print("Imported progress verified on the device")
