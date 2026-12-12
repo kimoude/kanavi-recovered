@@ -61,7 +61,7 @@ private fun Celebration() {
 }
 
 class MainActivity : ComponentActivity() {
-    private val prefs by lazy { getSharedPreferences("learning", MODE_PRIVATE) }
+    private val storage by lazy { LearningStorage(getSharedPreferences("learning", MODE_PRIVATE)) }
     private val pronunciation by lazy { AssetPronunciation(assets) }
     private val uiStrings by lazy {
         JSONObject(resources.openRawResource(R.raw.ui_strings).bufferedReader().use { it.readText() })
@@ -95,9 +95,9 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Course(cards: Map<String, JSONObject>, days: List<JSONObject>,
                        choices: Map<String, JSONObject>, voices: Map<String, JSONObject>) {
-        var day by remember { mutableIntStateOf(prefs.getInt("day", 1)) }
-        var lang by remember { mutableStateOf(prefs.getString("language", "en") ?: "en") }
-        var sound by remember { mutableStateOf(prefs.getBoolean("sound", true)) }
+        var day by remember { mutableIntStateOf(storage.day) }
+        var lang by remember { mutableStateOf(storage.language) }
+        var sound by remember { mutableStateOf(storage.sound) }
         var screen by remember { mutableStateOf("home") }
         var reset by remember { mutableStateOf(false) }
         var zoom by remember { mutableStateOf(false) }
@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
         var canUndo by remember { mutableStateOf(false) }
         var answer by remember { mutableStateOf("") }
         var feedback by remember { mutableStateOf<Boolean?>(null) }
-        var complete by remember(day) { mutableIntStateOf(prefs.getInt("count-$day", 0)) }
+        var complete by remember(day) { mutableIntStateOf(storage.count(day)) }
         var round by remember(day) { mutableStateOf<Round?>(null) }
         val locale = remember(lang) { json("locales/$lang") }
         val localCards = locale.getJSONObject("cards")
@@ -123,18 +123,12 @@ class MainActivity : ComponentActivity() {
         val localCard = cardId?.let(localCards::getJSONObject)
 
         fun enter() {
-            val key = "order-$day-${level.name}"
             val source = days[day - 1].getJSONArray("cardIds").strings()
-            val legacyKey = "order-$day-${label("v4_" + level.name.lowercase(java.util.Locale.ROOT))}"
-            val saved = (prefs.getString(key, null) ?: prefs.getString(legacyKey, null))?.split(",")?.takeIf {
-                it.size == source.size && it.toSet() == source.toSet()
-            }
-            val order = saved ?: newRound(source, prefs.getString("last-$day", null)?.split(",")).cards
-            prefs.edit().putString(key, order.joinToString(",")).putString("last-$day", order.joinToString(",")).apply()
-            round = Round(order, complete % 10)
-            answer = prefs.getString("draft-$day-$complete-$lang", "").orEmpty()
+            val legacyLabel = label("v4_" + level.name.lowercase(java.util.Locale.ROOT))
+            round = storage.round(day, level, legacyLabel, source, complete)
+            answer = storage.draft(day, complete, lang)
             canUndo = false
-            tutorial = !prefs.getBoolean("tutorial-$day-${level.name}", false)
+            tutorial = !storage.tutorialSeen(day, level)
             intro = !tutorial && complete % 10 == 0
             screen = "learn"
         }
@@ -143,12 +137,8 @@ class MainActivity : ComponentActivity() {
             val correct = feedback ?: return
             feedback = null
             answer = ""
-            val edit = prefs.edit().putBoolean("outcome-$day-$complete", correct)
-            for (locale in listOf("en", "ja", "vi", "zh-Hans", "zh-Hant")) {
-                edit.remove("draft-$day-$complete-$locale")
-            }
+            storage.record(day, complete, correct)
             complete++
-            edit.putInt("count-$day", complete).apply()
             round = round?.advance()
             canUndo = complete % 10 != 0
             if (complete % 10 == 0) screen = "result"
@@ -161,7 +151,7 @@ class MainActivity : ComponentActivity() {
             answer = ""
             complete--
             round = current.copy(position = current.position - 1)
-            prefs.edit().putInt("count-$day", complete).remove("outcome-$day-$complete").apply()
+            storage.undo(day, complete)
         }
 
         fun grade(correct: Boolean) {
@@ -210,19 +200,19 @@ class MainActivity : ComponentActivity() {
                         Text(label("v4_settings"), style = MaterialTheme.typography.headlineMedium)
                         for ((id, label) in listOf("en" to "English", "ja" to "日本語", "zh-Hans" to "简体中文",
                             "zh-Hant" to "繁體中文", "vi" to "Tiếng Việt")) {
-                            FilterChip(lang == id, { lang = id; prefs.edit().putString("language", id).apply() }, { Text(label) })
+                            FilterChip(lang == id, { lang = id; storage.language = id }, { Text(label) })
                         }
-                        Row { Text(label("v4_sign_voice_label")); Switch(sound, { sound = it; prefs.edit().putBoolean("sound", it).apply() }) }
+                        Row { Text(label("v4_sign_voice_label")); Switch(sound, { sound = it; storage.sound = it }) }
                         OutlinedButton({ reset = true }) { Text(label("v5_reset_day", day)) }
                         TextButton({ screen = "home" }) { Text(label("v4_home")) }
                     }
                     "result" -> {
                         Text("${label("v4_day_number", day)} · $complete / 30")
                         val recognition = (0 until minOf(complete, 10)).mapNotNull {
-                            prefs.all["outcome-$day-$it"] as? Boolean
+                            storage.outcome(day, it)
                         }
                         val quizzes = (10 until complete).mapNotNull {
-                            prefs.all["outcome-$day-$it"] as? Boolean
+                            storage.outcome(day, it)
                         }
                         if (recognition.isNotEmpty()) Text(label("v4_recognition_score", recognition.count { it }, recognition.size))
                         if (quizzes.isNotEmpty()) Text(label("v4_quiz_score", quizzes.count { it }, quizzes.size))
@@ -326,7 +316,7 @@ class MainActivity : ComponentActivity() {
                                 Level.Hard -> {
                                     OutlinedTextField(answer, {
                                         answer = it
-                                        prefs.edit().putString("draft-$day-$complete-$lang", it).apply()
+                                        storage.saveDraft(day, complete, lang, it)
                                     }, label = { Text(label("v5_type_question")) })
                                     Button({
                                         val aliases = localCard.getJSONObject("aliasesByMeaning")
@@ -372,7 +362,7 @@ class MainActivity : ComponentActivity() {
                             val mascot = remember { bitmap("magpie/body.png") }
                             Image(mascot, null, Modifier.size(72.dp))
                         }
-                        val total = (1..11).sumOf { if (it == day) complete else prefs.getInt("count-$it", 0) }
+                        val total = (1..11).sumOf { if (it == day) complete else storage.count(it) }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(label("v4_course_progress"))
                             Text("$total / 330")
@@ -382,10 +372,10 @@ class MainActivity : ComponentActivity() {
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 row.forEach { number -> FilterChip(day == number, {
                                     day = number
-                                    prefs.edit().putInt("day", day).apply()
+                                    storage.day = day
                                 }, {
                                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                        Text(if (prefs.getInt("count-$number", 0) == 30) "$number ✓" else number.toString())
+                                        Text(if (storage.count(number) == 30) "$number ✓" else number.toString())
                                     }
                                 }, modifier = Modifier.weight(1f)) }
                                 repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
@@ -420,7 +410,7 @@ class MainActivity : ComponentActivity() {
                 title = { Text(label("v4_tutorial")) },
                 text = { Text(label("v5_" + level.name.lowercase(java.util.Locale.ROOT) + "_tutorial")) },
                 confirmButton = { TextButton({
-                    prefs.edit().putBoolean("tutorial-$day-${level.name}", true).apply()
+                    storage.acknowledgeTutorial(day, level)
                     tutorial = false
                     intro = complete % 10 == 0
                 }) { Text(label("v4_got_it")) } },
@@ -430,12 +420,7 @@ class MainActivity : ComponentActivity() {
         if (reset) AlertDialog({ reset = false }, title = { Text(label("v5_reset_day", day)) },
             text = { Text(label("v5_reset_body", day)) },
             confirmButton = { TextButton({
-                val edit = prefs.edit().remove("count-$day")
-                Level.entries.forEach { edit.remove("order-$day-${it.name}").remove("tutorial-$day-${it.name}") }
-                prefs.all.keys.filter {
-                    it.startsWith("draft-$day-") || it.startsWith("outcome-$day-") || it.startsWith("order-$day-")
-                }.forEach { edit.remove(it) }
-                edit.apply()
+                storage.reset(day)
                 complete = 0
                 round = null
                 reset = false
