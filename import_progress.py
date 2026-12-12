@@ -51,6 +51,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--adb", default="adb")
     parser.add_argument("--apply", action="store_true", help="Write progress into a fresh recovered app")
+    parser.add_argument("--archive", type=Path, help="Save a complete SQLite snapshot outside Git")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent
     pack = root / "app/src/main/assets/content/kanavi-v5/bundled/curriculum.json"
@@ -71,6 +72,22 @@ def main():
             Path(str(path) + suffix).write_bytes(adb("exec-out", "run-as", ORIGINAL, "cat", source))
         with closing(sqlite3.connect(path)) as db:
             state = recover(db, curriculum)
+            if args.archive:
+                if args.archive.suffix.lower() != ".db":
+                    parser.error("--archive must end in .db")
+                with args.archive.open("xb"):
+                    pass
+                try:
+                    with closing(sqlite3.connect(args.archive)) as archive:
+                        db.backup(archive)
+                        if archive.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                            raise ValueError("The archived database failed its integrity check")
+                        if recover(archive, curriculum) != state:
+                            raise ValueError("The archived database does not match the source progress")
+                except BaseException:
+                    args.archive.unlink()
+                    raise
+                print("Complete SQLite snapshot verified")
     total = sum(value for key, value in state.items() if key.startswith("count-"))
     print(f"Selected day: {state['day']}. Completed: {total}/330.")
     if not args.apply:

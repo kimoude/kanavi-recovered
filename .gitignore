@@ -3,4 +3,7 @@
 **/build/
 local.properties
 __pycache__/
+*.db
+*.db-wal
+*.db-shm
 app/src/main/assets/
